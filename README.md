@@ -11,6 +11,7 @@ EngineerBot is an AI-powered engineering assistant that helps answer questions a
 - 🔍 **Smart Retrieval**: Semantic search through your design notes
 - ✨ **Spell Correction**: Automatic spell checking for user queries
 - 📝 **Structured Data Extraction**: Automatically extracts information about solar systems, turbines, and batteries
+- 🎙️ **Voice Mode**: Ask questions by voice and hear the answers. Speech-to-text uses faster-whisper (`base.en`, int8 on CPU) with voice-activity filtering; text-to-speech uses a Piper neural voice. Both run locally.
 
 ## Prerequisites
 
@@ -71,6 +72,14 @@ This will start a web server (usually at `http://localhost:8501`) where you can:
 - See analytics and metrics
 - View source notes used for answers
 
+### Voice Mode
+
+In the sidebar, record a question with **Ask by voice**. EngineerBot transcribes it with Whisper, answers it through the same RAG pipeline, and reads the answer aloud (turn off **Read answers aloud** to mute it).
+
+- The Whisper model (~150 MB) and the Piper voice `en_US-lessac-medium` (~60 MB, saved to `./voices`) download on first use.
+- Settings (environment variables): `ENGINEERBOT_STT_MODEL` (default `base.en`), `ENGINEERBOT_STT_COMPUTE_TYPE` (default `int8`), `ENGINEERBOT_TTS_VOICE` (default `en_US-lessac-medium`).
+- Tests: `pytest tests/` synthesizes a question with Piper, transcribes it back with Whisper and checks the words match; it also checks that silence produces no text.
+
 ### Command Line Interface
 
 ```bash
@@ -86,6 +95,8 @@ This provides a simple CLI interface for asking questions. Type `q` to quit.
 ├── app.py                          # Streamlit web application
 ├── main.py                         # CLI interface
 ├── vector.py                       # Vector database setup and retrieval
+├── voice.py                        # Speech-to-text (faster-whisper) and text-to-speech (Piper)
+├── tests/test_voice.py             # Voice round-trip tests
 ├── engineering_design_notes.csv    # Your engineering notes data
 ├── engineerbot_vector_db/          # Vector database directory (auto-created)
 ├── requirements.txt                # Python dependencies
@@ -152,5 +163,6 @@ This project is provided as-is for engineering assistance purposes.
 
 - The vector database persists between runs, so you don't need to rebuild it each time
 - The application uses local models, so all processing happens on your machine
-- No data is sent to external services (except Ollama API calls, which are local)
+- No data is sent to external services (except Ollama API calls, which are local); voice recordings are transcribed on-device
+- The first run downloads the Whisper and Piper model files
 

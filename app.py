@@ -15,6 +15,8 @@ from langchain_ollama import OllamaEmbeddings
 from langchain_chroma import Chroma
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.documents import Document
+import hashlib
+import voice
 # Using LCEL (LangChain Expression Language) instead of deprecated LLMChain
 
 # Load database
@@ -88,6 +90,32 @@ with st.sidebar:
     st.metric("Total Questions", len(st.session_state.analytics))
     st.metric("Total Answers", sum(1 for a in st.session_state.analytics if a['answered']))
     st.metric("Clarifications Asked", sum(1 for a in st.session_state.analytics if a['clarified']))
+    st.metric("Voice Questions", sum(1 for a in st.session_state.analytics if a.get('voice')))
+
+    st.header("🎙️ Voice Mode")
+    voice_question = st.audio_input("Ask by voice")
+    speak_answers = st.toggle("🔊 Read answers aloud", value=True)
+    st.caption("Speech-to-text: faster-whisper · Text-to-speech: Piper. Both run locally.")
+
+# Voice models load once per server process (cached across reruns and sessions)
+
+@st.cache_resource(show_spinner="Loading speech-to-text model…")
+def get_stt_model():
+    return voice.load_stt_model()
+
+@st.cache_resource(show_spinner="Loading text-to-speech voice…")
+def get_tts_voice():
+    return voice.load_tts_voice()
+
+def speak(text):
+    """WAV bytes for the answer, or None when read-aloud is off or TTS fails."""
+    if not speak_answers:
+        return None
+    try:
+        return voice.synthesize(get_tts_voice(), text)
+    except Exception as e:
+        st.warning(f"Text-to-speech unavailable: {e}")
+        return None
 
 # Spell corrector
 
@@ -149,16 +177,34 @@ def extract_items(text):
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
         st.write(msg["content"])
+        if msg.get("audio"):
+            st.audio(msg["audio"], format="audio/wav")
 
-# Handle input
+# Handle input: typed text, or a new voice recording transcribed with Whisper
 user_input = st.chat_input("Ask your engineering question…")
+from_voice = False
+
+if not user_input and voice_question is not None:
+    audio_bytes = voice_question.getvalue()
+    audio_id = hashlib.sha256(audio_bytes).hexdigest()
+    # st.audio_input keeps its value across reruns; only transcribe each recording once
+    if st.session_state.get("last_audio_id") != audio_id:
+        st.session_state.last_audio_id = audio_id
+        with st.spinner("Transcribing…"):
+            user_input = voice.transcribe(get_stt_model(), audio_bytes)
+        from_voice = True
+        if not user_input:
+            with st.chat_message("assistant"):
+                st.write("🎙️ I couldn't hear a question in that recording. Please try again.")
 
 if user_input:
-    corrected = spell_correct(user_input)
+    # Spell correction is only for typed text; Whisper output is already spelled
+    corrected = user_input if from_voice else spell_correct(user_input)
 
-    st.session_state.messages.append({"role": "user", "content": corrected})
+    shown = f"🎙️ {corrected}" if from_voice else corrected
+    st.session_state.messages.append({"role": "user", "content": shown})
     with st.chat_message("user"):
-        st.write(corrected)
+        st.write(shown)
 
     docs = retrieve.invoke(corrected)
     reviews = "\n".join(f"- {d.page_content}" for d in docs) if docs else ""
@@ -197,22 +243,29 @@ if user_input:
 
     if clarifs:
         follow = " ".join(clarifs)
-        st.session_state.messages.append({"role": "assistant", "content": follow})
+        audio = speak(follow)
+        st.session_state.messages.append({"role": "assistant", "content": follow, "audio": audio})
         with st.chat_message("assistant"):
             st.write(f"❓ **EngineerBot Clarification:**\n{follow}")
+            if audio:
+                st.audio(audio, format="audio/wav", autoplay=True)
     else:
         if reviews:
             with st.expander("📂 Notes used"):
                 st.write(reviews)
-        st.session_state.messages.append({"role": "assistant", "content": answer})
+        audio = speak(answer)
+        st.session_state.messages.append({"role": "assistant", "content": answer, "audio": audio})
         with st.chat_message("assistant"):
             st.write(f"✅ **EngineerBot:**\n{answer}")
+            if audio:
+                st.audio(audio, format="audio/wav", autoplay=True)
             st.json(structured)
 
     st.session_state.analytics.append({
         "question": corrected,
         "answered": answered,
         "clarified": bool(clarifs),
+        "voice": from_voice,
         "structured_data": structured,
         "timestamp": time.time()
     })
@@ -227,11 +280,8 @@ section.main > div:has(~ footer ) {
 </style>
 """, unsafe_allow_html=True)
 
-# Voice Input placeholder (Future expansion)
-# Could integrate WebSpeech API frontend & backend transcription
-
 st.markdown("---")
-st.caption("Built with ❤️ using Streamlit, LangChain, and Ollama.")
+st.caption("Built with ❤️ using Streamlit, LangChain, Ollama, faster-whisper and Piper.")
 
 
 
